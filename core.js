@@ -1,24 +1,63 @@
 (function(g){
 "use strict";
 const api = {};
-api.json = (s) => JSON.stringify(JSON.parse(s), null, 2);
+api.json = (s) => {
+  if(s.length>2e6)throw Error("JSON acima do limite de 2 milhões de caracteres.");
+  JSON.parse(s); // validate grammar; don't reserialize numbers or duplicate keys
+  const tokens=s.match(/"(?:[^"\\]|\\.)*"|[{}\[\],:]|[^\s{}\[\],:]+/g)||[];
+  let depth=0,out="";
+  const indent=()=> "  ".repeat(depth);
+  for(let i=0;i<tokens.length;i++){
+    const t=tokens[i], previous=tokens[i-1], next=tokens[i+1];
+    if(t==="{"||t==="["){
+      out+=t; depth++; if(depth>128)throw Error("JSON excede 128 níveis.");
+      if(next!=="}"&&next!=="]")out+="\n"+indent();
+    }else if(t==="}"||t==="]"){
+      depth--; if(previous!=="{"&&previous!=="[")out+="\n"+indent();out+=t;
+    }else if(t===",")out+=",\n"+indent();
+    else if(t===":")out+=": ";
+    else out+=t;
+    if(out.length>8e6)throw Error("Saída formatada excede o limite.");
+  }
+  return out;
+};
 api.rgb = (s) => {
-  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s.trim());
-  if (!m) throw Error("HEX inválido.");
-  let hex=m[1].length===3?[...m[1]].map(x=>x+x).join(""):m[1];
-  const [r,g,b]=[0,2,4].map(i=>parseInt(hex.slice(i,i+2),16));
+  s=s.trim();
+  let hex, m=/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
+  let r,g,b;
+  if(m){
+    hex=m[1].length===3?[...m[1]].map(x=>x+x).join(""):m[1];
+    [r,g,b]=[0,2,4].map(i=>parseInt(hex.slice(i,i+2),16));
+  }else if((m=/^rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)$/i.exec(s))){
+    [r,g,b]=m.slice(1).map(Number);
+    if([r,g,b].some(x=>x>255))throw Error("RGB deve estar entre 0 e 255.");
+  }else if((m=/^hsl\(\s*(-?\d{1,6}(?:\.\d{1,6})?)\s*,\s*(\d{1,3}(?:\.\d{1,6})?)%\s*,\s*(\d{1,3}(?:\.\d{1,6})?)%\s*\)$/i.exec(s))){
+    let [h,sat,l]=m.slice(1).map(Number);
+    if(sat>100||l>100)throw Error("Saturação e luminosidade devem estar entre 0 e 100%.");
+    h=((h%360)+360)%360; sat/=100;l/=100;
+    const c=(1-Math.abs(2*l-1))*sat,x=c*(1-Math.abs((h/60)%2-1)),offset=l-c/2;
+    const v=h<60?[c,x,0]:h<120?[x,c,0]:h<180?[0,c,x]:h<240?[0,x,c]:h<300?[x,0,c]:[c,0,x];
+    [r,g,b]=v.map(y=>Math.round((y+offset)*255));
+  }else throw Error("Use HEX, rgb(0, 128, 255) ou hsl(210, 100%, 50%).");
+  hex=[r,g,b].map(x=>x.toString(16).padStart(2,"0")).join("");
   const [a,c,d]=[r,g,b].map(v=>v/255), lo=Math.min(a,c,d), hi=Math.max(a,c,d), diff=hi-lo, l=(hi+lo)/2;
   let h=0,sat=0;
   if(diff){sat=diff/(1-Math.abs(2*l-1));h=hi===a?((c-d)/diff+6)%6:hi===c?(d-a)/diff+2:(a-c)/diff+4;h*=60;}
-  return {hex:"#"+hex.toUpperCase(),rgb:`rgb(${r}, ${g}, ${b})`,hsl:`hsl(${Math.round(h)}, ${Math.round(sat*100)}%, ${Math.round(l*100)}%)`};
+  return {hex:"#"+hex.toUpperCase(),rgb:`rgb(${r}, ${g}, ${b})`,hsl:`hsl(${Math.round(h)%360}, ${Math.round(sat*100)}%, ${Math.round(l*100)}%)`};
+};
+api.imageSize=(width,height,max)=>{
+  if(![width,height,max].every(Number.isInteger)||width<1||height<1||max<1||max>4096||width*height>40e6)throw Error("Imagem inválida ou acima de 40 milhões de pixels.");
+  const ratio=Math.min(1,max/Math.max(width,height));
+  return {width:Math.max(1,Math.round(width*ratio)),height:Math.max(1,Math.round(height*ratio))};
 };
 api.encode = (str) => {
+  if(str.length>2e6)throw Error("Texto muito grande.");
   const bytes=new TextEncoder().encode(str); if(bytes.length>2e6)throw Error("Texto muito grande.");
   let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
   return btoa(binary);
 };
 api.decode = (str) => {
-  str=str.trim(); if(str.length>3e6 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(str))throw Error("Base64 inválido.");
+  str=str.trim(); if(str.length>3e6 || str.length%4!==0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(str))throw Error("Base64 inválido.");
   return new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(atob(str),c=>c.charCodeAt(0)));
 };
 function pick(n){
@@ -48,7 +87,7 @@ api.convert=(value,category,from,to)=>{
  if(String(value).trim()==="")throw Error("Informe um valor.");let x=Number(value);
  if(!Number.isFinite(x)||!Object.hasOwn(units,category)||!Object.hasOwn(units[category],from)||!Object.hasOwn(units[category],to))throw Error("Conversão inválida.");
  if(category==="temperature"){const c=from==="F"?(x-32)*5/9:from==="K"?x-273.15:x;if(c < -273.1500000001)throw Error("Temperatura abaixo do zero absoluto.");return to==="F"?c*9/5+32:to==="K"?c+273.15:c;}
- const result=x*units[category][from]/units[category][to]; if(!Number.isFinite(result))throw Error("Resultado muito grande."); return result;
+ const result=x*(units[category][from]/units[category][to]); if(!Number.isFinite(result))throw Error("Resultado muito grande."); return result;
 };
 api.qr=(text)=>{
  const bytes=new TextEncoder().encode(text);
@@ -59,7 +98,13 @@ api.qr=(text)=>{
 api.regex=(pattern,flags,text)=>{
  if(pattern.length>500||text.length>10000)throw Error("Limite: padrão 500 e texto 10.000 caracteres.");
  const re=new RegExp(pattern,flags.includes("g")?flags:flags+"g");
- const matches=[];let m;while((m=re.exec(text))!==null&&matches.length<1000){matches.push({index:m.index,match:m[0],groups:m.slice(1)});if(m[0]===""){let step=1;if(re.unicode&&text.codePointAt(re.lastIndex)>0xffff)step=2;re.lastIndex+=step;}}
+ const matches=[];let m,outputSize=0;
+ while((m=re.exec(text))!==null){
+   outputSize+=m.reduce((n,x)=>n+(x?.length||0),0);
+   if(matches.length>=1000||outputSize>100000)throw Error("Resultado excede 1000 correspondências ou 100 mil caracteres.");
+   matches.push({index:m.index,match:m[0],groups:m.slice(1)});
+   if(m[0]===""){let step=1;if((re.unicode||re.unicodeSets)&&text.codePointAt(re.lastIndex)>0xffff)step=2;re.lastIndex+=step;}
+ }
  return matches;
 };
 api.remaining=(end,now)=>Math.max(0,Math.ceil((end-now)/1000));

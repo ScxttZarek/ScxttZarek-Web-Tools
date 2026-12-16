@@ -8,7 +8,7 @@ const output='<p id="error" role="status"></p><pre id="out" aria-label="Resultad
 const value=id=>$(id).value;
 let cleanup=()=>{};
 function show(x){$("out").textContent=typeof x==="string"?x:JSON.stringify(x,null,2);}
-function action(fn){return async()=>{try{$("error").textContent="";await fn();}catch(e){$("error").textContent=e.message||String(e);}};}
+function action(fn){return async()=>{const error=$("error");try{error.textContent="";await fn();}catch(e){if(error.isConnected)error.textContent=e.message||String(e);}};}
 function bind(id,fn){$(id).onclick=action(fn);}
 function template(title,desc,markup){panel.innerHTML=`<h2>${title}</h2><p>${desc}</p>${markup}`;}
 function download(url,name){const a=document.createElement("a");a.href=url;a.download=name;a.click();}
@@ -16,22 +16,24 @@ const tools=[
 ["image","Image Compressor","Comprime JPEG, PNG ou WebP localmente.",()=>{
  template("Image Compressor","Redimensione e escolha a qualidade da imagem.",input("file","Imagem","file")+input("width","Maior lado (px)","number","1600")+input("quality","Qualidade de 0 a 100","number","80")+field("format","Formato",'<select id="format"><option value="image/webp">WebP</option><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option></select>')+'<div class="actions">'+btn("run","Comprimir")+'</div>'+output+'<canvas id="canvas" hidden></canvas><div id="download"></div>');
  $("file").accept="image/png,image/jpeg,image/webp";
- let generation=0,url=null;cleanup=()=>{generation++;if(url)URL.revokeObjectURL(url);};
- bind("run",async()=>{const my=++generation,file=$("file").files[0],quality=Number(value("quality")),width=Number(value("width")),format=value("format");
+ let generation=0,url=null;function clearImage(){generation++;if(url){URL.revokeObjectURL(url);url=null;}$("canvas").hidden=true;$("download").replaceChildren();show("");}
+ $("file").onchange=clearImage;cleanup=()=>{generation++;if(url)URL.revokeObjectURL(url);};
+ bind("run",async()=>{clearImage();const my=generation,file=$("file").files[0],quality=Number(value("quality")),width=Number(value("width")),format=value("format");
  if(!file||!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>25*1024*1024)throw Error("Escolha JPEG, PNG ou WebP até 25 MiB.");
  if(!Number.isInteger(width)||width<1||width>4096||quality<0||quality>100||!Number.isFinite(quality))throw Error("Dimensões ou qualidade inválidas.");
- $("download").replaceChildren();const bitmap=await createImageBitmap(file);if(my!==generation){bitmap.close();return;}
- const canvas=$("canvas"),ratio=Math.min(1,width/Math.max(bitmap.width,bitmap.height));canvas.width=Math.max(1,Math.round(bitmap.width*ratio));canvas.height=Math.max(1,Math.round(bitmap.height*ratio));
- const ctx=canvas.getContext("2d");if(format==="image/jpeg"){ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);}ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+ const bitmap=await createImageBitmap(file);if(my!==generation){bitmap.close();return;}
+ const canvas=$("canvas");try{const size=Toolkit.imageSize(bitmap.width,bitmap.height,width);canvas.width=size.width;canvas.height=size.height;
+ const ctx=canvas.getContext("2d");if(format==="image/jpeg"){ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);}ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);}finally{bitmap.close();}
  const blob=await new Promise(r=>canvas.toBlob(r,format,quality/100));if(my!==generation)return;if(!blob)throw Error("Não foi possível codificar a imagem.");
  if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(blob);canvas.hidden=false;
- show(`${file.size} bytes → ${blob.size} bytes | ${canvas.width} × ${canvas.height} px${blob.size>=file.size?" (a saída não ficou menor)":""}`);
+ show(`${file.size} bytes → ${blob.size} bytes | ${canvas.width} × ${canvas.height} px${blob.size>=file.size?" (a saída não ficou menor)":""}${blob.type!==format?" | formato alternativo: "+blob.type:""}`);
  const a=document.createElement("a");a.className="download";a.href=url;a.download="imagem."+blob.type.split("/")[1].replace("jpeg","jpg");a.textContent="Baixar imagem";$("download").append(a);
  });
 }],
 ["qr","QR Code Generator","Gera códigos QR sem serviços externos.",()=>{
  template("QR Code Generator","Texto ou URL (até 1000 bytes).",text("data","Conteúdo")+ '<div class="actions">'+btn("run","Gerar QR")+btn("save","Baixar PNG")+'</div>'+output+'<canvas id="canvas" hidden></canvas>');
- bind("run",()=>{const m=Toolkit.qr(value("data")),canvas=$("canvas"),size=6;canvas.width=canvas.height=(m.length+8)*size;let ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle="#000";m.forEach((row,y)=>row.forEach((v,x)=>{if(v)ctx.fillRect((x+4)*size,(y+4)*size,size,size);}));canvas.hidden=false;show(m.length+" × "+m.length+" módulos");});
+ $("data").oninput=()=>{$("canvas").hidden=true;show("");};
+ bind("run",()=>{$("canvas").hidden=true;show("");const m=Toolkit.qr(value("data")),canvas=$("canvas"),size=6;canvas.width=canvas.height=(m.length+8)*size;let ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle="#000";m.forEach((row,y)=>row.forEach((v,x)=>{if(v)ctx.fillRect((x+4)*size,(y+4)*size,size,size);}));canvas.hidden=false;show(m.length+" × "+m.length+" módulos");});
  bind("save",()=>{if($("canvas").hidden)throw Error("Gere um QR primeiro.");download($("canvas").toDataURL("image/png"),"qrcode.png");});
 }],
 ["password","Password Generator","Senhas geradas com aleatoriedade criptográfica.",()=>{
@@ -43,7 +45,7 @@ const tools=[
  bind("run",()=>show(Toolkit.json(value("data"))));
 }],
 ["color","Color Picker","Converte HEX, RGB e HSL.",()=>{
- template("Color Picker","Escolha uma cor ou informe HEX.",input("picker","Cor","color","#fb923c")+input("hex","HEX","text","#fb923c")+'<div class="actions">'+btn("run","Converter")+'</div>'+output);
+ template("Color Picker","Escolha uma cor ou informe HEX, RGB ou HSL.",input("picker","Cor","color","#fb923c")+input("hex","HEX, RGB ou HSL","text","#fb923c")+'<div class="actions">'+btn("run","Converter")+'</div>'+output);
  $("picker").oninput=()=>{$("hex").value=value("picker");show(Toolkit.rgb(value("picker")));};bind("run",()=>{const c=Toolkit.rgb(value("hex"));$("picker").value=c.hex;show(c);});
 }],
 ["base64","Base64 Tool","Codificação e decodificação UTF-8.",()=>{
@@ -53,7 +55,7 @@ const tools=[
 ["regex","Regex Tester","Testa expressões regulares com limite de tempo.",()=>{
  template("Regex Tester","Informe o padrão sem barras; flags opcionais.",input("pattern","Padrão","text","[a-z]+")+input("flags","Flags","text","gi")+text("data","Texto","Hello 42 world")+'<div class="actions">'+btn("run","Testar")+'</div>'+output);
  let worker=null,timer=null;cleanup=()=>{worker?.terminate();clearTimeout(timer);};
- bind("run",()=>{worker?.terminate();clearTimeout(timer);if(location.protocol==="file:")throw Error("Abra por http://localhost usando python -m http.server 8000.");
+ bind("run",()=>{worker?.terminate();clearTimeout(timer);show("");if(location.protocol==="file:")throw Error("Abra por http://localhost usando python -m http.server 8000.");
  worker=new Worker("regex-worker.js");let active=worker;timer=setTimeout(()=>{active.terminate();$("error").textContent="Expressão interrompida após 1 segundo.";},1000);
  active.onmessage=({data})=>{clearTimeout(timer);active.terminate();if(data.error)$("error").textContent=data.error;else show(data.result);};
  active.onerror=()=>{clearTimeout(timer);active.terminate();$("error").textContent="Erro no worker.";};active.postMessage({pattern:value("pattern"),flags:value("flags"),text:value("data")});});
