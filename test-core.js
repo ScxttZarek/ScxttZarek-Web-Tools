@@ -1,0 +1,13 @@
+const test=require("node:test"),a=require("node:assert/strict");
+require("./qr-vendor.js");
+const T=require("./core.js");
+test("JSON formats and rejects malformed data",()=>{a.equal(T.json('{"n":1}'),'{\n  "n": 1\n}');a.throws(()=>T.json("{"));});
+test("HEX RGB HSL",()=>{a.deepEqual(T.rgb("#f00"),{hex:"#FF0000",rgb:"rgb(255, 0, 0)",hsl:"hsl(0, 100%, 50%)"});a.throws(()=>T.rgb("bad!"));});
+test("UTF-8 Base64 roundtrip",()=>{a.equal(T.decode(T.encode("Olá 🦊")),"Olá 🦊");a.throws(()=>T.decode("!"));});
+test("password groups and length",()=>{for(let i=0;i<100;i++){const p=T.password(32,["abc","ABC","012","!@"]);a.equal(p.length,32);for(const r of [/[abc]/,/[ABC]/,/[012]/,/[!@]/])a.match(p,r);}a.throws(()=>T.password(4,["abc"]));});
+test("line diff",()=>{a.equal(T.diff("a\nb","a\nc"),"  a\n- b\n+ c");a.throws(()=>T.diff("a\n".repeat(401),""));});
+test("length mass and time",()=>{a.equal(T.convert(1,"length","km","m"),1000);a.equal(T.convert(1,"mass","kg","g"),1000);a.equal(T.convert(2,"time","h","min"),120);});
+test("temperature and validation",()=>{a.equal(T.convert(32,"temperature","F","C"),0);a.equal(T.convert(0,"temperature","C","K"),273.15);a.throws(()=>T.convert(-1,"temperature","K","C"));a.throws(()=>T.convert("","length","m","km"));a.throws(()=>T.convert(1,"constructor","m","km"));});
+test("regex matches and empty matches",()=>{a.equal(T.regex("[a-z]+","gi","Hi 42 world").length,2);a.equal(T.regex("","u","🦊").length,2);a.throws(()=>T.regex("[","",""));});
+test("QR matrix and limits",()=>{const m=T.qr("https://example.com");a.ok(m.length>=21);a.ok(m.every(r=>r.length===m.length&&r.every(v=>typeof v==="boolean")));a.throws(()=>T.qr(""));a.throws(()=>T.qr("x".repeat(1001)));});
+test("timer remaining",()=>{a.equal(T.remaining(1500,0),2);a.equal(T.remaining(1,1000),0);});
